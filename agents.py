@@ -7,9 +7,61 @@ load_dotenv()
 api_key = os.getenv("ANTHROPIC_API_KEY")
 client = anthropic.Anthropic(api_key=api_key)
 
-OPUS = "claude-opus-4-5"
-SONNET = "claude-sonnet-4-5"
+OPUS = "claude-opus-5-6"
+SONNET = "claude-sonnet-5-6"
 HAIKU = "claude-haiku-4-5-20251001"
+
+# Newer Claude models "think" before answering, and that thinking counts
+# toward max_tokens. This extra room keeps answers from being cut off.
+THINKING_ROOM = 16000
+
+
+def get_text(message) -> str:
+    """Return the written answer from a Claude reply, skipping any thinking."""
+    text = "".join(
+        block.text for block in message.content if block.type == "text"
+    )
+    if not text.strip():
+        raise RuntimeError(
+            f"Claude returned no text (reason: {message.stop_reason}). "
+            f"Please try again."
+        )
+    return text
+
+
+# Added to every request that writes or revises a resume or cover letter, so
+# the app can tell the document apart from any comments Claude makes about it.
+DOCUMENT_ONLY = """
+
+OUTPUT FORMAT (required):
+Put the complete, finished document between <final_document> and
+</final_document> tags. Everything inside the tags is saved directly to a Word
+file and sent to an employer, so include only the text of the document itself.
+Do not put notes to the applicant, explanations of changes, advice,
+suggestions, questions, or "before you send" reminders inside the tags. If the
+document you were given contains notes like these, leave them out.
+Do not use horizontal rules (---). Do not invent facts to fill a gap."""
+
+
+def get_document(message) -> str:
+    """Return only the resume or cover letter, without Claude's comments."""
+    text = get_text(message)
+    start_tag, end_tag = "<final_document>", "</final_document>"
+    end = text.rfind(end_tag)
+    start = text.rfind(start_tag, 0, end) if end != -1 else -1
+    if start == -1:
+        raise RuntimeError(
+            "Claude's reply did not contain a complete document "
+            f"(reason: {message.stop_reason}). Please try again."
+        )
+    lines = text[start + len(start_tag):end].strip().split("\n")
+    # Divider lines would show up in Word as literal dashes
+    document = "\n".join(
+        line for line in lines if line.strip() not in ("---", "***", "___")
+    ).strip()
+    if not document:
+        raise RuntimeError("Claude returned an empty document. Please try again.")
+    return document
 
 
 def load_prompt(filename: str) -> str:
@@ -34,12 +86,12 @@ def analyze_job_posting(job_posting: str) -> str:
     prompt = prompt_template.replace("{JOB_POSTING}", job_posting)
     message = client.messages.create(
         model=OPUS,
-        max_tokens=1500,
+        max_tokens=1500 + THINKING_ROOM,
         system=(f"You are an expert recruiter and hiring manager. "
                 f"Here is your domain knowledge:\n\n{domain_primer}"),
         messages=[{"role": "user", "content": prompt}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def parse_cv(cv_text: str) -> str:
@@ -53,7 +105,7 @@ def parse_cv(cv_text: str) -> str:
                "sections. Preserve everything — nothing should be lost in parsing.",
         messages=[{"role": "user", "content": prompt}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def generate_questions(cv_content: str, job_analysis: str) -> str:
@@ -63,12 +115,12 @@ def generate_questions(cv_content: str, job_analysis: str) -> str:
     prompt = prompt.replace("{JOB_ANALYSIS}", job_analysis)
     message = client.messages.create(
         model=SONNET,
-        max_tokens=1000,
+        max_tokens=1000 + THINKING_ROOM,
         system=(f"You are a career coach helping a job seeker prepare their "
                 f"application. Here is your domain knowledge:\n\n{domain_primer}"),
         messages=[{"role": "user", "content": prompt}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def write_resume(cv_content: str, job_analysis: str, user_answers: str) -> str:
@@ -79,12 +131,12 @@ def write_resume(cv_content: str, job_analysis: str, user_answers: str) -> str:
     prompt = prompt.replace("{USER_ANSWERS}", user_answers)
     message = client.messages.create(
         model=SONNET,
-        max_tokens=3000,
+        max_tokens=3000 + THINKING_ROOM,
         system=(f"You are an expert resume writer. "
                 f"Here is your domain knowledge:\n\n{domain_primer}"),
-        messages=[{"role": "user", "content": prompt}]
+        messages=[{"role": "user", "content": prompt + DOCUMENT_ONLY}]
     )
-    return message.content[0].text
+    return get_document(message)
 
 
 def write_cover_letter(cv_content: str, job_analysis: str,
@@ -107,13 +159,13 @@ def write_cover_letter(cv_content: str, job_analysis: str,
 
     message = client.messages.create(
         model=SONNET,
-        max_tokens=2000,
+        max_tokens=2000 + THINKING_ROOM,
         system=(f"You are an expert cover letter writer. "
                 f"Tone instruction: {tone_instruction}\n\n"
                 f"Here is your domain knowledge:\n\n{domain_primer}"),
-        messages=[{"role": "user", "content": prompt}]
+        messages=[{"role": "user", "content": prompt + DOCUMENT_ONLY}]
     )
-    return message.content[0].text
+    return get_document(message)
 
 
 def review_document(document_content: str, job_analysis: str,
@@ -122,7 +174,7 @@ def review_document(document_content: str, job_analysis: str,
     rubric = load_evaluation_rubric()
     message = client.messages.create(
         model=OPUS,
-        max_tokens=1500,
+        max_tokens=1500 + THINKING_ROOM,
         system=(f"You are a senior hiring manager reviewing application documents. "
                 f"Here is your domain knowledge:\n\n{domain_primer}\n\n"
                 f"Here is your scoring rubric:\n\n{rubric}"),
@@ -159,7 +211,7 @@ Do not change the order of sections. Do not skip any section.
 - [optional improvement]
 """}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def review_document_no_visual(document_content: str, job_analysis: str,
@@ -168,7 +220,7 @@ def review_document_no_visual(document_content: str, job_analysis: str,
     rubric = load_evaluation_rubric()
     message = client.messages.create(
         model=OPUS,
-        max_tokens=1500,
+        max_tokens=1500 + THINKING_ROOM,
         system=(f"You are a senior hiring manager reviewing application documents. "
                 f"Here is your domain knowledge:\n\n{domain_primer}\n\n"
                 f"Here is your scoring rubric:\n\n{rubric}"),
@@ -207,7 +259,7 @@ Note: Verdict based on four scoreable dimensions only.
 - [optional improvement]
 """}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def revise_document(current_content: str, user_feedback: str,
@@ -219,12 +271,12 @@ def revise_document(current_content: str, user_feedback: str,
     prompt = prompt.replace("{JOB_ANALYSIS}", job_analysis)
     message = client.messages.create(
         model=SONNET,
-        max_tokens=3000,
+        max_tokens=3000 + THINKING_ROOM,
         system=(f"You are an expert editor. Apply all requested changes precisely "
                 f"and completely. Here is your domain knowledge:\n\n{domain_primer}"),
-        messages=[{"role": "user", "content": prompt}]
+        messages=[{"role": "user", "content": prompt + DOCUMENT_ONLY}]
     )
-    return message.content[0].text
+    return get_document(message)
 
 
 def smart_evaluate(resume_content: str, cover_letter_content: str,
@@ -322,7 +374,7 @@ def smart_evaluate(resume_content: str, cover_letter_content: str,
     # This is the model-driven decision required by the agentic behavior criterion.
     autonomous_response = client.messages.create(
         model=OPUS,
-        max_tokens=1000,
+        max_tokens=1000 + THINKING_ROOM,
         tools=tools,
         tool_choice={"type": "auto"},
         system=(
@@ -351,52 +403,20 @@ def smart_evaluate(resume_content: str, cover_letter_content: str,
             tools_called.add(block.name)
 
     # Step 2: Execute evaluations
-    # Run the actual evaluations. We use forced tool_choice here to guarantee
-    # execution, but Claude already made the autonomous selection in Step 1.
+    # Run the actual evaluation for each document that was provided.
     evaluation_reports = []
     tool_results_for_summary = []
 
     if resume_content.strip():
-        # Force resume evaluation call
-        client.messages.create(
-            model=OPUS, max_tokens=500, tools=tools,
-            tool_choice={"type": "tool", "name": "evaluate_resume_fit"},
-            system=f"You are a senior hiring manager. {domain_primer}",
-            messages=[{"role": "user", "content": (
-                f"Evaluate this resume.\n\n"
-                f"RESUME:\n{resume_content}\n\nJOB ANALYSIS:\n{job_analysis}"
-            )}]
-        )
         result = review_document(resume_content, job_analysis, "Resume")
         evaluation_reports.append(f"## Resume Evaluation\n\n{result}")
         tool_results_for_summary.append(f"Resume Evaluation:\n{result}")
 
-        # Force ATS score call
-        client.messages.create(
-            model=OPUS, max_tokens=500, tools=tools,
-            tool_choice={"type": "tool", "name": "calculate_ats_score"},
-            system=f"You are an ATS specialist. {domain_primer}",
-            messages=[{"role": "user", "content": (
-                f"Calculate ATS score.\n\n"
-                f"RESUME:\n{resume_content}\n\nJOB ANALYSIS:\n{job_analysis}"
-            )}]
-        )
         ats_result = generate_ats_score(resume_content, job_analysis)
         evaluation_reports.append(f"## ATS Compatibility Score\n\n{ats_result}")
         tool_results_for_summary.append(f"ATS Score:\n{ats_result}")
 
     if cover_letter_content.strip():
-        # Force cover letter evaluation call
-        client.messages.create(
-            model=OPUS, max_tokens=500, tools=tools,
-            tool_choice={"type": "tool", "name": "evaluate_cover_letter_fit"},
-            system=f"You are a senior hiring manager. {domain_primer}",
-            messages=[{"role": "user", "content": (
-                f"Evaluate this cover letter.\n\n"
-                f"COVER LETTER:\n{cover_letter_content}\n\n"
-                f"JOB ANALYSIS:\n{job_analysis}"
-            )}]
-        )
         result = review_document(cover_letter_content, job_analysis, "Cover Letter")
         evaluation_reports.append(f"## Cover Letter Evaluation\n\n{result}")
         tool_results_for_summary.append(f"Cover Letter Evaluation:\n{result}")
@@ -407,7 +427,7 @@ def smart_evaluate(resume_content: str, cover_letter_content: str,
     # Step 3: Synthesize final report using Sonnet (no tools)
     summary_response = client.messages.create(
         model=SONNET,
-        max_tokens=500,
+        max_tokens=500 + THINKING_ROOM,
         system="You are a career coach providing concise, actionable feedback.",
         messages=[{"role": "user", "content": (
             "Based on these evaluation results, write a brief 2-3 sentence "
@@ -415,11 +435,7 @@ def smart_evaluate(resume_content: str, cover_letter_content: str,
             "\n\n".join(tool_results_for_summary)
         )}]
     )
-    summary_text = ""
-    for block in summary_response.content:
-        if hasattr(block, "text") and block.text:
-            summary_text = block.text
-            break
+    summary_text = get_text(summary_response)
 
     full_report = "\n\n---\n\n".join(evaluation_reports)
     if summary_text:
@@ -432,7 +448,7 @@ def generate_ats_score(resume_content: str, job_analysis: str) -> str:
     """Generate an ATS compatibility score for a resume."""
     message = client.messages.create(
         model=SONNET,
-        max_tokens=800,
+        max_tokens=800 + THINKING_ROOM,
         system="You are an expert in Applicant Tracking Systems (ATS) and resume optimization.",
         messages=[{"role": "user", "content": f"""
 Analyze this resume for ATS (Applicant Tracking System) compatibility against
@@ -465,7 +481,7 @@ Return your analysis in EXACTLY this format:
 3. [Specific action]
 """}]
     )
-    return message.content[0].text
+    return get_text(message)
 
 
 def generate_interview_prep(resume_content: str, job_analysis: str,
@@ -479,7 +495,7 @@ def generate_interview_prep(resume_content: str, job_analysis: str,
 
     message = client.messages.create(
         model=OPUS,
-        max_tokens=2000,
+        max_tokens=2000 + THINKING_ROOM,
         system=(f"You are an expert career coach specializing in interview preparation. "
                 f"Here is your domain knowledge:\n\n{domain_primer}"),
         messages=[{"role": "user", "content": f"""
@@ -529,4 +545,4 @@ Return your guide in EXACTLY this format:
 - [Any gap or weakness the interviewer might probe, with suggested response]
 """}]
     )
-    return message.content[0].text
+    return get_text(message)
