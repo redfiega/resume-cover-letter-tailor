@@ -1,9 +1,10 @@
+import io
 import pdfplumber
 import os
 from docx import Document
 
 
-def extract_text_from_pdf(file_path: str) -> str:
+def extract_text_from_pdf(file_path) -> str:
     """Extract text from a PDF file."""
     text = ""
     with pdfplumber.open(file_path) as pdf:
@@ -14,7 +15,7 @@ def extract_text_from_pdf(file_path: str) -> str:
     return text.strip()
 
 
-def extract_text_from_docx(file_path: str) -> str:
+def extract_text_from_docx(file_path) -> str:
     """Extract text from a Word document."""
     doc = Document(file_path)
     text = ""
@@ -26,30 +27,15 @@ def extract_text_from_docx(file_path: str) -> str:
 
 def extract_cv_text(uploaded_file) -> str:
     """Extract text from an uploaded CV file (PDF or Word).
-    
-    This function receives the uploaded file from Streamlit,
-    saves it temporarily, extracts the text, then cleans up.
+
+    The file is read directly from memory and never saved to the server, so
+    people using the app at the same time can't see each other's files.
     """
-    # Get the file extension
-    file_name = uploaded_file.name
-    file_extension = os.path.splitext(file_name)[1].lower()
+    file_extension = os.path.splitext(uploaded_file.name)[1].lower()
+    file_data = io.BytesIO(uploaded_file.getvalue())
 
-    # Save the uploaded file temporarily
-    temp_path = f"temp_cv{file_extension}"
-    with open(temp_path, "wb") as f:
-        f.write(uploaded_file.getbuffer())
-
-    # Extract text based on file type
-    try:
-        if file_extension == ".pdf":
-            text = extract_text_from_pdf(temp_path)
-        elif file_extension in [".docx", ".doc"]:
-            text = extract_text_from_docx(temp_path)
-        else:
-            text = ""
-    finally:
-        # Always clean up the temporary file
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-
-    return text
+    if file_extension == ".pdf":
+        return extract_text_from_pdf(file_data)
+    if file_extension == ".docx":
+        return extract_text_from_docx(file_data)
+    return ""

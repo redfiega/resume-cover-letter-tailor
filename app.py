@@ -1,5 +1,6 @@
 import streamlit as st
 import os
+import tempfile
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -27,6 +28,20 @@ from document_builder import (
     build_resume_document,
     build_cover_letter_document
 )
+
+
+def build_file(builder, content: str, file_name: str, style_name: str) -> bytes:
+    """Build a Word document in a private temporary folder and return its data.
+
+    Each download gets its own folder, which is deleted right away, so people
+    using the app at the same time can't receive each other's documents.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, file_name)
+        builder(content, path, style_name=style_name)
+        with open(path, "rb") as f:
+            return f.read()
+
 
 st.set_page_config(
     page_title="Resume & Cover Letter Tailor",
@@ -740,17 +755,14 @@ elif st.session_state.get("path") == "generate":
                     if st.button("Build Resume for Download", type="primary"):
                         with st.spinner("Building Word document..."):
                             try:
-                                output_path = os.path.join("outputs", "resumes", "tailored_resume.docx")
-                                os.makedirs(os.path.dirname(output_path), exist_ok=True)
-                                build_resume_document(
-                                    st.session_state["resume_content"], output_path,
-                                    style_name=st.session_state.get("selected_style", "Modern"))
-                                with open(output_path, "rb") as f:
-                                    st.download_button(
-                                        label="Download Resume (.docx)", data=f,
-                                        file_name="tailored_resume.docx",
-                                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        key="download_resume")
+                                file_data = build_file(
+                                    build_resume_document, st.session_state["resume_content"],
+                                    "tailored_resume.docx", st.session_state.get("selected_style", "Modern"))
+                                st.download_button(
+                                    label="Download Resume (.docx)", data=file_data,
+                                    file_name="tailored_resume.docx",
+                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    key="download_resume")
                             except Exception as e:
                                 st.error(f"Something went wrong: {e}")
 
@@ -759,17 +771,14 @@ elif st.session_state.get("path") == "generate":
                     if st.button("Build Cover Letter for Download"):
                         with st.spinner("Building Word document..."):
                             try:
-                                output_path = os.path.join("outputs", "cover-letters", "tailored_cover_letter.docx")
-                                os.makedirs(os.path.dirname(output_path), exist_ok=True)
-                                build_cover_letter_document(
-                                    st.session_state["cover_letter_content"], output_path,
-                                    style_name=st.session_state.get("selected_style", "Modern"))
-                                with open(output_path, "rb") as f:
-                                    st.download_button(
-                                        label="Download Cover Letter (.docx)", data=f,
-                                        file_name="tailored_cover_letter.docx",
-                                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        key="download_cover_letter")
+                                file_data = build_file(
+                                    build_cover_letter_document, st.session_state["cover_letter_content"],
+                                    "tailored_cover_letter.docx", st.session_state.get("selected_style", "Modern"))
+                                st.download_button(
+                                    label="Download Cover Letter (.docx)", data=file_data,
+                                    file_name="tailored_cover_letter.docx",
+                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    key="download_cover_letter")
                             except Exception as e:
                                 st.error(f"Something went wrong: {e}")
 
@@ -893,15 +902,14 @@ elif st.session_state.get("path") == "generate":
                                 if st.button(f"Build Resume v{idx+1}", key=f"hist_resume_{idx}"):
                                     with st.spinner("Building..."):
                                         try:
-                                            output_path = os.path.join("outputs", "resumes", f"resume_v{idx+1}.docx")
-                                            os.makedirs(os.path.dirname(output_path), exist_ok=True)
-                                            build_resume_document(entry["resume"], output_path, style_name=entry["style"])
-                                            with open(output_path, "rb") as f:
-                                                st.download_button(
-                                                    label=f"Download Resume v{idx+1}", data=f,
-                                                    file_name=f"resume_v{idx+1}.docx",
-                                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                    key=f"dl_resume_{idx}")
+                                            file_data = build_file(
+                                                build_resume_document, entry["resume"],
+                                                f"resume_v{idx+1}.docx", entry["style"])
+                                            st.download_button(
+                                                label=f"Download Resume v{idx+1}", data=file_data,
+                                                file_name=f"resume_v{idx+1}.docx",
+                                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                key=f"dl_resume_{idx}")
                                         except Exception as e:
                                             st.error(f"Something went wrong: {e}")
                         with col2:
@@ -909,15 +917,14 @@ elif st.session_state.get("path") == "generate":
                                 if st.button(f"Build Cover Letter v{idx+1}", key=f"hist_cl_{idx}"):
                                     with st.spinner("Building..."):
                                         try:
-                                            output_path = os.path.join("outputs", "cover-letters", f"cover_letter_v{idx+1}.docx")
-                                            os.makedirs(os.path.dirname(output_path), exist_ok=True)
-                                            build_cover_letter_document(entry["cover_letter"], output_path, style_name=entry["style"])
-                                            with open(output_path, "rb") as f:
-                                                st.download_button(
-                                                    label=f"Download Cover Letter v{idx+1}", data=f,
-                                                    file_name=f"cover_letter_v{idx+1}.docx",
-                                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                    key=f"dl_cl_{idx}")
+                                            file_data = build_file(
+                                                build_cover_letter_document, entry["cover_letter"],
+                                                f"cover_letter_v{idx+1}.docx", entry["style"])
+                                            st.download_button(
+                                                label=f"Download Cover Letter v{idx+1}", data=file_data,
+                                                file_name=f"cover_letter_v{idx+1}.docx",
+                                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                key=f"dl_cl_{idx}")
                                         except Exception as e:
                                             st.error(f"Something went wrong: {e}")
 
