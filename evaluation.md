@@ -109,4 +109,6 @@ Documents below any threshold are flagged for revision with specific feedback.
 | 2026-06-11 | Path 2 Evaluate — Strong Tech Resume (file upload) | Resume | 5 | 5 | 5 | 4 | 5 | Pass |
 | 2026-06-11 | Path 2 Evaluate — Strong Healthcare CL vs Tech Posting (file upload) | Cover Letter | 1 | 1 | 4 | 4 | 2 | Fail |
 | 2026-06-11 | Path 2 Evaluate — Consistency Check (mismatched pair) | Consistency | 1 | 1 | 3 | N/A | 1 | Fail |
+| 2026-06-20 | Path 2 Smart Evaluate — Weak Business Resume vs Tech Posting | Resume | 1 | 1 | 2 | 2 | 2 | Fail |
+| 2026-06-20 | Path 2 Smart Evaluate — Weak Business Resume vs Tech Posting | ATS Score | 8/100 | — | — | — | — | Fail |
 
